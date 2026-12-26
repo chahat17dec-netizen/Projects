@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PaceTrack</title>
+<style>
+:root { --ink:#14213d; --track:#b93d2b; --field:#1f6f50; --paper:#eef2f4; --card:#fff; --rule:#cbd5dd; }
+* { box-sizing: border-box; }
+body { margin:0; font:16px/1.5 Barlow, system-ui, sans-serif; color:var(--ink); background:var(--paper); }
+header { background:var(--track); color:#fff; padding:16px max(16px, calc((100% - 960px)/2)) 24px; display:flex; flex-wrap:wrap; gap:12px; justify-content:space-between; align-items:center; border-bottom:12px double #fff; }
+header a { color:#fff; text-decoration:none; }
+nav { display:flex; flex-wrap:wrap; gap:4px; }
+nav a { padding:6px 12px; border-radius:4px; font-weight:600; }
+nav a:hover, nav a[aria-current] { background:var(--ink); }
+.brand, h1, dd { font-family:"Barlow Condensed", "Arial Narrow", sans-serif; font-style:italic; }
+.brand { font-size:2rem; font-weight:700; }
+main { max-width:992px; margin:auto; padding:16px; }
+h1 { font-size:2.5rem; line-height:1.1; }
+h2 { font-size:1.2rem; }
+a { color:var(--track); }
+.stats { display:flex; flex-wrap:wrap; background:var(--ink); color:#fff; border-radius:6px; margin:0; }
+.stats div { flex:1 1 150px; padding:16px; }
+dd { margin:0; font-size:2.4rem; }
+.charts { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap:16px; }
+.charts section, .entry, .scroll, .lane { background:var(--card); border:1px solid var(--rule); border-radius:6px; padding:16px; }
+svg { width:100%; height:auto; font-size:12px; fill:var(--ink); }
+.grid { stroke:var(--rule); }
+.trend { fill:none; stroke:var(--track); stroke-width:3; }
+circle { fill:var(--track); }
+rect { fill:var(--field); }
+.scroll { overflow-x:auto; }
+table { width:100%; border-collapse:collapse; }
+th, td { text-align:left; padding:8px; border-bottom:1px solid var(--rule); vertical-align:top; }
+.entry { display:grid; grid-template-columns:1fr 1fr; gap:12px; max-width:560px; }
+.wide, .entry button { grid-column:1/-1; }
+label { display:block; font-weight:600; }
+input, textarea, select { display:block; width:100%; font:inherit; padding:8px; border:1px solid #7d8b99; border-radius:4px; }
+button { font:600 1rem Barlow, system-ui, sans-serif; background:var(--ink); color:#fff; border:0; border-radius:4px; padding:10px 18px; cursor:pointer; }
+:focus-visible { outline:3px solid #e8a100; outline-offset:2px; }
+.filter { display:flex; gap:12px; align-items:end; margin-bottom:16px; }
+.actions details { margin-top:4px; }
+summary { cursor:pointer; color:var(--track); }
+.notice, .errors { background:var(--card); border-left:6px solid var(--field); padding:12px 16px; }
+.errors { border-color:var(--track); padding-left:32px; }
+.lane { margin-bottom:12px; }
+.lane h2 { display:flex; justify-content:space-between; margin:0 0 8px; }
+.track { background:var(--paper); height:18px; }
+.track span { display:block; height:100%; background:var(--track); border-right:4px solid var(--ink); }
+@media (max-width:480px) { .entry { grid-template-columns:1fr; } }
+footer { text-align:center; padding:24px 16px; font-weight:600; }
+[hidden]{display:none!important}
+nav button{background:transparent} nav button[aria-current]{background:var(--ink)}
+</style>
+</head>
+<body>
+<header><span class="brand">PaceTrack</span>
+<nav><button data-v="dash">Dashboard</button><button data-v="log">Log session</button><button data-v="history">History</button><button data-v="subjects">Subjects</button></nav></header>
+<main>
+<p class="notice" id="msg" role="status" hidden></p>
+<section id="dash"></section>
+<section id="log"><h1 id="logTitle">Log a session</h1>
+<form class="entry" id="form">
+<label class="wide">Subject <input name="subject" maxlength="50" required pattern=".*\S.*" list="names"></label><datalist id="names"></datalist>
+<label>Date <input type="date" name="day" required></label>
+<label>Minutes <input type="number" name="minutes" min="1" max="1440" required></label>
+<label>Your score <input type="number" name="score" min="0" step="any" required></label>
+<label>Maximum score <input type="number" name="max" min="0" step="any" required></label>
+<label class="wide">Notes (optional) <textarea name="notes" rows="3" maxlength="500"></textarea></label>
+<button>Save session</button>
+</form></section>
+<section id="history"></section>
+<section id="subjects"></section>
+</main>
+<footer>Made by Chahat Singh</footer>
+<script>
+const KEY = "pacetrack";
+let rows = [], editing = null;
+try { rows = JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) {}
+const $ = id => document.getElementById(id), form = $("form");
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const iso = d => new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+const ago = n => { const d = new Date(); d.setDate(d.getDate() - n); return iso(d); };
+const pct = r => 100 * r.score / r.max;
+const avg = a => a.length ? a.reduce((t, r) => t + pct(r), 0) / a.length : 0;
+const sum = a => a.reduce((t, r) => t + r.minutes, 0);
+const sorted = () => [...rows].sort((a, b) => a.day.localeCompare(b.day) || a.id - b.id);
+function say(text) { $("msg").textContent = text; $("msg").hidden = !text; }
+function save(text) {
+  try { localStorage.setItem(KEY, JSON.stringify(rows)); say(text); }
+  catch (e) { say("Your browser blocked saving, so this will be lost when you close the page."); }
+}
+function groups() {
+  const g = {};
+  sorted().forEach(r => (g[r.subject.toLowerCase()] ||= []).push(r));
+  return Object.values(g).sort((a, b) => avg(b) - avg(a));
+}
+function chart(values, labels, top, isLine) {
+  const w = 600, h = 240, l = 40, base = 212, slot = (w - l) / values.length;
+  let s = "";
+  for (let i = 0; i < 5; i++) {
+    const y = 12 + 50 * i;
+    s += `<line class="grid" x1="${l}" x2="${w}" y1="${y}" y2="${y}"/><text x="${l - 8}" y="${y + 4}" text-anchor="end">${top * (4 - i) / 4}</text>`;
+  }
+  const pts = values.map((v, i) => [l + slot * (i + .5), base - 200 * v / top]);
+  if (isLine) s += `<polyline class="trend" points="${pts.join(" ")}"/>`;
+  pts.forEach(([x, y], i) => {
+    const tip = `<title>${labels[i]}: ${+values[i].toFixed(1)}</title>`;
+    s += isLine ? `<circle cx="${x}" cy="${y}" r="4">${tip}</circle>`
+      : `<rect x="${x - slot / 2 + 6}" y="${y}" width="${slot - 12}" height="${base - y}">${tip}</rect>`;
+  });
+  s += `<text x="${l}" y="234">${labels[0]}</text><text x="${w}" y="234" text-anchor="end">${labels.at(-1)}</text>`;
+  return `<svg viewBox="0 0 ${w} ${h}">${s}</svg>`;
+}
+function render() {
+  const all = sorted(), last = all.slice(-20);
+  let streak = 0, n = all.some(r => r.day === ago(0)) ? 0 : 1;
+  while (all.some(r => r.day === ago(n))) { streak++; n++; }
+  const days = [...Array(14)].map((_, i) => ago(13 - i));
+  const mins = days.map(d => sum(all.filter(r => r.day === d)));
+  const stat = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
+  $("dash").innerHTML = "<h1>Your practice so far</h1>" + (!all.length ? "<p>No sessions yet. Choose Log session to add your first.</p>" :
+    `<dl class="stats">${stat("Average score", avg(all).toFixed(1) + "%")}${stat("Best score", Math.max(...all.map(pct)).toFixed(1) + "%")}${stat("Sessions", all.length)}${stat("Time practised", Math.floor(sum(all) / 60) + "h " + sum(all) % 60 + "m")}${stat("Day streak", streak)}</dl>
+    <div class="charts"><section><h2>Score trend, last 20 sessions (%)</h2>${chart(last.map(pct), last.map(r => r.day), 100, true)}</section>
+    <section><h2>Minutes per day, last 14 days</h2>${chart(mins, days.map(d => d.slice(5)), Math.max(1, Math.ceil(Math.max(...mins) / 60)) * 60, false)}</section></div>`);
+  $("history").innerHTML = "<h1>Session history</h1>" + (!all.length ? "<p>No sessions to show.</p>" :
+    `<div class="scroll"><table><tr><th>Date</th><th>Subject</th><th>Minutes</th><th>Score</th><th>Notes</th><th>Actions</th></tr>${all.reverse().map(r =>
+    `<tr><td>${esc(r.day)}</td><td>${esc(r.subject)}</td><td>${r.minutes}</td><td>${r.score}/${r.max} (${pct(r).toFixed(0)}%)</td><td>${esc(r.notes)}</td>
+    <td class="actions"><button data-edit="${r.id}">Edit</button><details><summary>Delete</summary><button data-del="${r.id}">Confirm delete</button></details></td></tr>`).join("")}</table></div>`);
+  $("subjects").innerHTML = "<h1>Subjects, lane by lane</h1>" + (groups().map(g =>
+    `<div class="lane"><h2><span>${esc(g.at(-1).subject)}</span>${avg(g).toFixed(1)}%</h2><div class="track"><span style="width:${avg(g)}%"></span></div>
+    <p>Sessions: ${g.length}. Minutes: ${sum(g)}. Best ${Math.max(...g.map(pct)).toFixed(1)}%, latest ${pct(g.at(-1)).toFixed(1)}%.</p></div>`).join("") || "<p>No subjects yet.</p>");
+  $("names").innerHTML = groups().map(g => `<option value="${esc(g.at(-1).subject)}">`).join("");
+}
+function show(view) {
+  document.querySelectorAll("main > section").forEach(s => s.hidden = s.id !== view);
+  document.querySelectorAll("nav button").forEach(b => b.toggleAttribute("aria-current", b.dataset.v === view));
+}
+function fill(r) {
+  editing = r ? r.id : null;
+  form.reset();
+  const data = r || {day: ago(0), max: 100};
+  Object.entries(data).forEach(([k, v]) => { if (form.elements[k]) form.elements[k].value = v; });
+  form.elements.day.max = ago(0);
+  $("logTitle").textContent = r ? "Edit session" : "Log a session";
+}
+document.addEventListener("click", e => {
+  const d = e.target.dataset;
+  if (d.v) { say(""); if (d.v === "log") fill(); show(d.v); }
+  if (d.edit) { fill(rows.find(r => r.id == d.edit)); show("log"); }
+  if (d.del) { rows = rows.filter(r => r.id != d.del); save("Session deleted."); render(); }
+});
+form.addEventListener("submit", e => {
+  e.preventDefault();
+  const v = Object.fromEntries(new FormData(form));
+  Object.assign(v, {subject: v.subject.trim(), minutes: +v.minutes, score: +v.score, max: +v.max, id: editing || Date.now()});
+  if (!(v.max > 0 && v.score <= v.max)) return say("Score must be no higher than the maximum, and the maximum above 0.");
+  rows = rows.filter(r => r.id !== v.id).concat(v);
+  save("Session saved."); render(); fill(); show("history");
+});
+render(); fill(); show("dash");
+</script>
+</body>
+</html>
